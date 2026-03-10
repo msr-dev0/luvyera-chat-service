@@ -5,6 +5,8 @@ import { ReactionService } from '../services/reaction.service';
 import { createMessageSchema, editMessageSchema, addReactionSchema } from '../dto/create-message.dto';
 import { sendSuccess, sendPaginated } from '../../../utils/response';
 import { normalizeLimitParam } from '../../../utils/pagination';
+import { notFound } from '../../../errors/app-error';
+
 
 export interface MessageController {
   sendMessage: (req: Request, res: Response, next: NextFunction) => Promise<void>;
@@ -75,7 +77,10 @@ export const createMessageController = (
   const addReaction = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const userId = req.user.userId;
-      const messageId = req.params['id']!;
+      const messageId = typeof req.query['id'] === 'string' ? req.query['id'] : undefined;
+      if (!messageId) {
+        throw notFound('Message');
+      }
       const dto = addReactionSchema.parse(req.body);
       const reaction = await reactionService.addReaction(messageId, userId, dto.emoji, io);
       sendSuccess(res, reaction, 201);

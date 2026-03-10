@@ -22,8 +22,8 @@ const bootstrap = async (): Promise<void> => {
   // Express app is created first so it can be passed as the HTTP request
   // listener. Socket.IO then attaches its upgrade handler on top of the
   // same httpServer instance — order does not matter for WS upgrades.
-  const placeholderApp = express();
-  const httpServer = http.createServer(placeholderApp);
+  const proxyApp = express();
+  const httpServer = http.createServer(proxyApp);
 
   const io = createSocketServer(httpServer, {
     conversationService,
@@ -35,9 +35,10 @@ const bootstrap = async (): Promise<void> => {
   });
 
   const app = createApp(io);
-  // Replace the placeholder listener with the fully configured Express app.
-  httpServer.removeAllListeners('request');
-  httpServer.on('request', app);
+  
+  // Instead of replacing listeners and accidentally removing Socket.IO's Engine.io handlers,
+  // we just mount the fully configured Express app into the proxyApp.
+  proxyApp.use(app);
 
   // ── Start listening ───────────────────────────────────────────────────────
   await new Promise<void>((resolve, reject) => {
