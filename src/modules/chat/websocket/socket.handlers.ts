@@ -46,7 +46,9 @@ export const registerSocketHandlers = (
   });
 
   socket.on(SocketEvent.SendMessage, async (payload: unknown) => {
+    console.log('[Send message] received');
     try {
+      console.log('[Send message]', payload);
       const dto = createMessageSchema.parse(payload);
       await messageService.sendMessage(userId, dto, io);
     } catch (err) {
