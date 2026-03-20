@@ -38,52 +38,66 @@ export const createMessageService = (
   const assertParticipant = async (conversationId: string, userId: string): Promise<void> => {
     const isMember = await conversationRepo.isParticipant(conversationId, userId);
     if (!isMember) {
+      console.log("[isMember not found]", isMember);
       throw forbidden('Not a participant of this conversation');
     }
+    console.log("[isMember found]", isMember);
   };
 
   const sendMessage = async (
     senderId: string,
     dto: CreateMessageDto,
     io: SocketServer,
-  ): Promise<MessageDocument> => {
-    await assertParticipant(dto.conversationId, senderId);
+  ): Promise<MessageDocument | any> => {
+    try {
+      await assertParticipant(dto.conversationId, senderId);
 
-    const message = await messageRepo.create({
-      conversationId: dto.conversationId,
-      senderId,
-      type: dto.type,
-      content: dto.content,
-      attachments: dto.attachments,
-    });
+      console.log("[message]", {
+        conversationId: dto.conversationId,
+        senderId,
+        type: dto.type,
+        content: dto.content,
+        attachments: dto.attachments,
+      });
+      const message = await messageRepo.create({
+        conversationId: dto.conversationId,
+        senderId,
+        type: dto.type,
+        content: dto.content,
+        attachments: dto.attachments,
+      });
+      console.log("[message created]", message);
 
-    await conversationRepo.updateLastMessage(dto.conversationId, message._id);
+      await conversationRepo.updateLastMessage(dto.conversationId, message._id);
 
-    const lastMessagePreview = {
-      _id: message._id,
-      content: message.content,
-      senderId: message.senderId,
-      createdAt: message.createdAt,
-    };
-    await redisClient.setex(
-      REDIS_KEYS.lastMessage(dto.conversationId),
-      REDIS_TTL.lastMessage,
-      JSON.stringify(lastMessagePreview),
-    );
+      const lastMessagePreview = {
+        _id: message._id,
+        content: message.content,
+        senderId: message.senderId,
+        createdAt: message.createdAt,
+      };
+      await redisClient.setex(
+        REDIS_KEYS.lastMessage(dto.conversationId),
+        REDIS_TTL.lastMessage,
+        JSON.stringify(lastMessagePreview),
+      );
 
-    const conversation = await conversationRepo.findById(dto.conversationId);
-    const recipients = conversation?.participants.filter((p) => p !== senderId) ?? [];
+      const conversation = await conversationRepo.findById(dto.conversationId);
+      const recipients = conversation?.participants.filter((p) => p !== senderId) ?? [];
 
-    await Promise.all(
-      recipients.map((userId) => unreadStore.increment(userId, dto.conversationId)),
-    );
+      await Promise.all(
+        recipients.map((userId) => unreadStore.increment(userId, dto.conversationId)),
+      );
 
-    io.to(dto.conversationId).emit(SocketEvent.MessageCreated, message);
+      io.to(dto.conversationId).emit(SocketEvent.MessageCreated, message);
 
-    await messageRepo.upsertStatus(String(message._id), senderId, MessageStatus.Sent);
+      await messageRepo.upsertStatus(String(message._id), senderId, MessageStatus.Sent);
 
-    logger.info('Message sent', { messageId: message._id, conversationId: dto.conversationId });
-    return message;
+      logger.info('Message sent', { messageId: message._id, conversationId: dto.conversationId });
+      return message;
+    } catch (error) {
+      console.error("[error]", error);
+    }
   };
 
   const getMessages = async (
