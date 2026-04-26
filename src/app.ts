@@ -1,5 +1,6 @@
 import express, { Application, Request, Response, NextFunction } from 'express';
 import morgan from 'morgan';
+import cors from 'cors';
 import { Server as SocketServer } from 'socket.io';
 import { createRootRouter } from './routes/index';
 import { exceptionMiddleware, notFoundHandler } from './middleware/exception.middleware';
@@ -7,6 +8,9 @@ import { logger } from './utils/logger';
 
 export const createApp = (io: SocketServer): Application => {
   const app = express();
+
+  // ── CORS (browser clients: SPA, static test pages, file:// → Origin: null) ───
+  app.use(cors())
 
   // ── Body parsing ────────────────────────────────────────────────────────────
   app.use(express.json({ limit: '1mb' }));

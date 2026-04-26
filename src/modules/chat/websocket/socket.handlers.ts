@@ -18,6 +18,17 @@ const safeEmitError = (socket: Socket, message: string): void => {
   socket.emit(SocketEvent.Error, { message });
 };
 
+/** Socket.IO only delivers `io.to(conversationId)` to sockets that joined that room. */
+const ensureInConversationRoom = async (
+  socket: Socket,
+  conversationService: ConversationService,
+  conversationId: string,
+  userId: string,
+): Promise<void> => {
+  await conversationService.getConversationById(conversationId, userId);
+  await socket.join(conversationId);
+};
+
 export const registerSocketHandlers = (
   io: SocketServer,
   socket: Socket,
@@ -46,10 +57,9 @@ export const registerSocketHandlers = (
   });
 
   socket.on(SocketEvent.SendMessage, async (payload: unknown) => {
-    console.log('[Send message] received');
     try {
-      console.log('[Send message]', payload);
       const dto = createMessageSchema.parse(payload);
+      await ensureInConversationRoom(socket, conversationService, dto.conversationId, userId);
       await messageService.sendMessage(userId, dto, io);
     } catch (err) {
       safeEmitError(socket, (err as Error).message);
@@ -58,6 +68,7 @@ export const registerSocketHandlers = (
 
   socket.on(SocketEvent.TypingStart, async ({ conversationId }: { conversationId: string }) => {
     try {
+      await ensureInConversationRoom(socket, conversationService, conversationId, userId);
       await presenceService.setTyping(userId, conversationId, true, io);
     } catch (err) {
       logger.warn('Typing start error', { userId, error: (err as Error).message });
@@ -66,6 +77,7 @@ export const registerSocketHandlers = (
 
   socket.on(SocketEvent.TypingStop, async ({ conversationId }: { conversationId: string }) => {
     try {
+      await ensureInConversationRoom(socket, conversationService, conversationId, userId);
       await presenceService.setTyping(userId, conversationId, false, io);
     } catch (err) {
       logger.warn('Typing stop error', { userId, error: (err as Error).message });
@@ -114,6 +126,7 @@ export const registerSocketHandlers = (
       lastMessageId: string;
     }) => {
       try {
+        await ensureInConversationRoom(socket, conversationService, conversationId, userId);
         await conversationService.markAsRead(userId, conversationId, lastMessageId);
 
         await messageService.acknowledgeDelivery(lastMessageId, userId, io);

@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Luvyera Chat — smart tester</title>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js" crossorigin="anonymous"></script>
+  <style>
+    :root {
+      font-family: system-ui, Segoe UI, Roboto, sans-serif;
+      color: #e8eaed;
+      background: #121418;
+    }
+    body {
+      margin: 0;
+      padding: 16px;
+      max-width: 960px;
+      margin-inline: auto;
+      line-height: 1.45;
+    }
+    h1 { font-size: 1.25rem; margin-top: 0; }
+    fieldset {
+      border: 1px solid #333940;
+      border-radius: 8px;
+      margin-bottom: 14px;
+      padding: 12px 14px;
+    }
+    legend { padding: 0 6px; color: #9aa0a6; font-size: 0.85rem; }
+    label { display: block; font-size: 0.8rem; color: #9aa0a6; margin-bottom: 4px; }
+    input[type="text"], input[type="url"], textarea {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid #444950;
+      background: #1e2228;
+      color: #e8eaed;
+      font-family: ui-monospace, monospace;
+      font-size: 0.85rem;
+    }
+    textarea { min-height: 72px; resize: vertical; }
+    .row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    @media (max-width: 640px) {
+      .row { grid-template-columns: 1fr; }
+    }
+    button {
+      cursor: pointer;
+      padding: 8px 14px;
+      border-radius: 6px;
+      border: 1px solid #5f6368;
+      background: #30343c;
+      color: #e8eaed;
+      font-size: 0.85rem;
+      margin-right: 8px;
+      margin-bottom: 8px;
+    }
+    button.primary { background: #1a73e8; border-color: #1a73e8; }
+    button.danger { background: #c5221f; border-color: #c5221f; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    #log {
+      height: 260px;
+      overflow: auto;
+      background: #0d0f12;
+      border: 1px solid #333940;
+      border-radius: 6px;
+      padding: 10px;
+      font-size: 0.78rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: ui-monospace, Consolas, monospace;
+    }
+    .hint { font-size: 0.8rem; color: #9aa0a6; margin: 0 0 10px; }
+    .status { font-size: 0.85rem; margin-bottom: 10px; }
+    .status.ok { color: #81c995; }
+    .status.bad { color: #f28b82; }
+    #autoStatus { font-size: 0.85rem; color: #bdc1c6; margin: 8px 0 0; }
+  </style>
+</head>
+<body>
+  <h1>Luvyera chat service — smart tester</h1>
+  <p class="hint">
+    <strong>Auto-setup</strong> runs: chat <code>/health</code> → main API login + verify (or reuse non-expired JWT) → Socket.IO connect →
+    <code>GET /conversations</code> (pick first thread, or <code>POST /conversations</code> if you set <strong>Other user _id</strong>) →
+    <code>join_conversation</code>. Settings persist in <code>localStorage</code>. URL overrides:
+    <code>?main=http://localhost:3000&amp;chat=http://localhost:3002&amp;mobile=…&amp;participant=…&amp;conv=…&amp;auto=1</code>
+  </p>
+
+  <fieldset>
+    <legend>Automation</legend>
+    <p class="hint" style="margin-top: 0;">
+      <label style="display: inline; color: #bdc1c6;">
+        <input type="checkbox" id="persistSettings" checked />
+        Save fields to browser (localStorage)
+      </label>
+    </p>
+    <p class="hint">
+      <label style="display: inline; color: #bdc1c6;">
+        <input type="checkbox" id="autoRunOnLoad" />
+        Run full auto-setup when the page loads (needs mobile; dev OTP auto)
+      </label>
+    </p>
+    <button type="button" class="primary" id="btnAutoAll">Run full auto-setup</button>
+    <button type="button" id="btnSaveNow">Save settings now</button>
+    <p id="autoStatus"></p>
+  </fieldset>
+
+  <fieldset>
+    <legend>Main API — fetch JWT (<code>luvyera-be</code>)</legend>
+    <div class="row">
+      <div>
+        <label for="mainApiUrl">Main API base URL (no trailing slash)</label>
+        <input id="mainApiUrl" type="url" value="http://localhost:3000" autocomplete="off" data-persist />
+      </div>
+      <div>
+        <label for="mobile">Mobile number (same as <code>LoginDto.mobile_number</code>)</label>
+        <input id="mobile" type="text" placeholder="+919876543210" autocomplete="tel" data-persist />
+      </div>
+    </div>
+    <label for="otp">OTP (optional if dev login returns it — filled automatically after send)</label>
+    <input id="otp" type="text" placeholder="6-digit code" inputmode="numeric" autocomplete="one-time-code" />
+
+    <p class="hint" style="margin-top: 8px;">
+      <label style="display: inline; color: #bdc1c6;">
+        <input type="checkbox" id="autoConnectAfterJwt" checked data-persist />
+        After a successful verify, connect Socket.IO to the chat service
+      </label>
+    </p>
+
+    <button type="button" id="btnSendOtp">POST /api/users/login (send OTP)</button>
+    <button type="button" class="primary" id="btnFetchJwt">Login + verify → fill JWT</button>
+    <button type="button" id="btnVerifyOnly">POST /api/users/verify (use mobile + OTP above)</button>
+  </fieldset>
+
+  <fieldset>
+    <legend>Connection</legend>
+    <label for="baseUrl">Chat service base URL (no trailing slash)</label>
+    <input id="baseUrl" type="url" value="http://localhost:3002" autocomplete="off" data-persist />
+
+    <label for="jwt">JWT (Bearer optional — raw token is fine)</label>
+    <textarea id="jwt" placeholder="Filled by verify or auto-setup" data-persist></textarea>
+
+    <p class="status" id="socketStatus">Socket: disconnected</p>
+    <button type="button" class="primary" id="btnConnect">Connect Socket.IO</button>
+    <button type="button" class="danger" id="btnDisconnect" disabled>Disconnect</button>
+    <button type="button" id="btnHealth">GET /health (no auth)</button>
+  </fieldset>
+
+  <div class="row">
+    <fieldset>
+      <legend>REST — conversation</legend>
+      <label for="participantId">Other user <code>_id</code> (Mongo ObjectId string)</label>
+      <input id="participantId" type="text" placeholder="672a1b2c3d4e5f6789abcdef" autocomplete="off" data-persist />
+      <button type="button" id="btnCreateConv">POST /conversations</button>
+      <button type="button" id="btnListConv">GET /conversations</button>
+    </fieldset>
+    <fieldset>
+      <legend>Socket + REST — thread</legend>
+      <label for="conversationId">Conversation ID</label>
+      <input id="conversationId" type="text" placeholder="Auto-picked from list or create" autocomplete="off" data-persist />
+      <button type="button" id="btnJoin">Emit join_conversation</button>
+      <button type="button" id="btnLoadMsgs">GET /messages/conversation/:id</button>
+    </fieldset>
+  </div>
+
+  <fieldset>
+    <legend>Send text (Socket.IO event: <code>send_message</code>)</legend>
+    <label for="outText">Message body</label>
+    <input id="outText" type="text" placeholder="Hello" value="Hello from chat-test" autocomplete="off" data-persist />
+    <button type="button" class="primary" id="btnSend">send_message</button>
+    <button type="button" id="btnTypingStart">typing_start</button>
+    <button type="button" id="btnTypingStop">typing_stop</button>
+  </fieldset>
+
+  <fieldset>
+    <legend>Event log (server → client)</legend>
+    <button type="button" id="btnClear">Clear log</button>
+    <div id="log"></div>
+  </fieldset>
+
+  <script>
+    (function () {
+      const STORAGE_PREFIX = 'luvyeraChatTest:';
+      const $ = (id) => document.getElementById(id);
+      const logEl = $('log');
+      const socketStatus = $('socketStatus');
+      const autoStatus = $('autoStatus');
+
+      const SOCKET_EVENTS_IN = [
+        'message_created',
+        'message_delivered',
+        'message_read',
+        'user_typing',
+        'user_online',
+        'user_offline',
+        'message_reaction_added',
+        'message_updated',
+        'message_deleted',
+        'conversation_updated',
+        'error',
+      ];
+
+      function log(line, obj) {
+        const t = new Date().toISOString();
+        let s = '[' + t + '] ' + line;
+        if (obj !== undefined) {
+          try {
+            s += '\n' + JSON.stringify(obj, null, 2);
+          } catch {
+            s += '\n' + String(obj);
+          }
+        }
+        logEl.textContent += s + '\n\n';
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+
+      function setAutoLine(msg) {
+        autoStatus.textContent = msg || '';
+      }
+
+      function normalizeJwt(raw) {
+        const t = String(raw || '').trim();
+        if (!t) return '';
+        return t.startsWith('Bearer ') ? t.slice(7).trim() : t;
+      }
+
+      /** @returns {number|null} ms since epoch expiry, or null */
+      function jwtExpiresAtMs(token) {
+        try {
+          const parts = token.split('.');
+          if (parts.length < 2) return null;
+          const json = atob(parts[1].replace(/-/g, '+').replace(/_/g, '/'));
+          const p = JSON.parse(json);
+          return typeof p.exp === 'number' ? p.exp * 1000 : null;
+        } catch {
+          return null;
+        }
+      }
+
+      function isJwtFresh(token) {
+        const t = normalizeJwt(token);
+        if (!t) return false;
+        const exp = jwtExpiresAtMs(t);
+        if (exp === null) return true;
+        return exp > Date.now() + 30_000;
+      }
+
+      function saveSettings() {
+        if (!$('persistSettings').checked) return;
+        const keys = [
+          'mainApiUrl',
+          'baseUrl',
+          'mobile',
+          'participantId',
+          'conversationId',
+          'jwt',
+          'outText',
+        ];
+        keys.forEach((id) => {
+          const el = $(id);
+          if (el) localStorage.setItem(STORAGE_PREFIX + id, el.value);
+        });
+        localStorage.setItem(STORAGE_PREFIX + 'autoConnectAfterJwt', $('autoConnectAfterJwt').checked ? '1' : '0');
+        localStorage.setItem(STORAGE_PREFIX + 'autoRunOnLoad', $('autoRunOnLoad').checked ? '1' : '0');
+        localStorage.setItem(STORAGE_PREFIX + 'persistSettings', $('persistSettings').checked ? '1' : '0');
+      }
+
+      function loadSettings() {
+        if (localStorage.getItem(STORAGE_PREFIX + 'persistSettings') === '0') {
+          $('persistSettings').checked = false;
+          return;
+        }
+        [
+          'mainApiUrl',
+          'baseUrl',
+          'mobile',
+          'participantId',
+          'conversationId',
+          'jwt',
+          'outText',
+        ].forEach((id) => {
+          const v = localStorage.getItem(STORAGE_PREFIX + id);
+          if (v != null && v !== '' && $(id)) $(id).value = v;
+        });
+        if (localStorage.getItem(STORAGE_PREFIX + 'autoConnectAfterJwt') === '0') {
+          $('autoConnectAfterJwt').checked = false;
+        }
+        if (localStorage.getItem(STORAGE_PREFIX + 'autoRunOnLoad') === '1') {
+          $('autoRunOnLoad').checked = true;
+        }
+      }
+
+      function applyQueryParams() {
+        const q = new URLSearchParams(window.location.search);
+        const map = [
+          ['main', 'mainApiUrl'],
+          ['chat', 'baseUrl'],
+          ['mobile', 'mobile'],
+          ['participant', 'participantId'],
+          ['conv', 'conversationId'],
+        ];
+        map.forEach(([qk, id]) => {
+          const v = q.get(qk);
+          if (v) $(id).value = v;
+        });
+        if (q.get('auto') === '1' || q.get('auto') === 'true') {
+          $('autoRunOnLoad').checked = true;
+        }
+      }
+
+      let saveTimer;
+      function scheduleSave() {
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(saveSettings, 350);
+      }
+
+      document.querySelectorAll('[data-persist]').forEach((el) => {
+        el.addEventListener('input', scheduleSave);
+        el.addEventListener('change', scheduleSave);
+      });
+      $('autoConnectAfterJwt').addEventListener('change', saveSettings);
+      $('persistSettings').addEventListener('change', saveSettings);
+      $('autoRunOnLoad').addEventListener('change', saveSettings);
+
+      $('btnSaveNow').onclick = () => {
+        saveSettings();
+        setAutoLine('Settings saved.');
+        setTimeout(() => setAutoLine(''), 2000);
+      };
+
+      function apiHeaders() {
+        const token = normalizeJwt($('jwt').value);
+        return {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + token,
+        };
+      }
+
+      /** @type {import('socket.io-client').Socket | null} */
+      let socket = null;
+
+      function setConnected(connected) {
+        $('btnConnect').disabled = connected;
+        $('btnDisconnect').disabled = !connected;
+        socketStatus.textContent = connected ? 'Socket: connected' : 'Socket: disconnected';
+        socketStatus.className = 'status ' + (connected ? 'ok' : 'bad');
+      }
+
+      $('btnClear').onclick = () => {
+        logEl.textContent = '';
+      };
+
+      async function fetchHealth() {
+        const base = $('baseUrl').value.replace(/\/$/, '');
+        const res = await fetch(base + '/health');
+        const text = await res.text();
+        let data;
+        try {
+          data = text ? JSON.parse(text) : null;
+        } catch {
+          data = text;
+        }
+        return { res, data };
+      }
+
+      $('btnHealth').onclick = async () => {
+        try {
+          const { res, data } = await fetchHealth();
+          log('GET /health → HTTP ' + res.status, data);
+        } catch (e) {
+          log('GET /health failed', { message: e && e.message });
+        }
+      };
+
+      function getMainApiBase() {
+        return $('mainApiUrl').value.replace(/\/$/, '');
+      }
+
+      async function postMainApi(path, body) {
+        const url = getMainApiBase() + path;
+        try {
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          const text = await res.text();
+          let data;
+          try {
+            data = text ? JSON.parse(text) : null;
+          } catch {
+            data = text;
+          }
+          return { res, data, networkFailed: false };
+        } catch (err) {
+          const hint =
+            'Start luvyera-be: cd luvyera-be && npm run start:dev\n' +
+            'Default port 3000. ERR_CONNECTION_REFUSED = API not running.';
+          log('POST ' + path + ' — network error', { url, message: err && err.message, hint });
+          alert('Cannot reach main API:\n' + url + '\n\n' + hint);
+          return {
+            res: { ok: false, status: 0 },
+            data: null,
+            networkFailed: true,
+          };
+        }
+      }
+
+      function isErrorEnvelope(data) {
+        if (!data || typeof data !== 'object') return true;
+        const sc = data.statusCode;
+        if (typeof sc === 'number' && sc >= 400) return true;
+        if (data.error) return true;
+        return false;
+      }
+
+      $('btnSendOtp').onclick = async () => {
+        const mobile = $('mobile').value.trim();
+        if (!mobile) {
+          alert('Enter mobile number.');
+          return;
+        }
+        const loginResult = await postMainApi('/api/users/login', { mobile_number: mobile });
+        if (loginResult.networkFailed) return;
+        const { res, data } = loginResult;
+        log('POST /api/users/login → HTTP ' + res.status, data);
+        if (!res.ok || isErrorEnvelope(data)) {
+          alert((data && data.message) || 'Login request failed.');
+          return;
+        }
+        const otp =
+          data &&
+          data.data &&
+          (data.data.otp !== undefined ? data.data.otp : null);
+        if (otp !== null && otp !== undefined && String(otp).length) {
+          $('otp').value = String(otp);
+          log('OTP field filled from response (dev).', {});
+        }
+        saveSettings();
+      };
+
+      async function verifyAndSetJwt() {
+        const mobile = $('mobile').value.trim();
+        const otp = $('otp').value.trim();
+        if (!mobile || !otp) {
+          alert('Enter mobile and OTP. Use “Send OTP” first, or paste the SMS code.');
+          return false;
+        }
+        const verifyResult = await postMainApi('/api/users/verify', {
+          mobile_number: mobile,
+          otp: otp,
+        });
+        if (verifyResult.networkFailed) return false;
+        const { res, data } = verifyResult;
+        log('POST /api/users/verify → HTTP ' + res.status, data);
+        if (!res.ok || isErrorEnvelope(data)) {
+          alert((data && data.message) || 'Verify failed.');
+          return false;
+        }
+        const token = data && data.data && data.data.token;
+        if (!token) {
+          alert((data && data.message) || 'No token in response.');
+          return false;
+        }
+        $('jwt').value = token;
+        log('JWT stored', { length: String(token).length });
+        saveSettings();
+        return true;
+      }
+
+      async function loginAndVerifyDevFlow() {
+        const mobile = $('mobile').value.trim();
+        if (!mobile) return false;
+        const fetchJwtLogin = await postMainApi('/api/users/login', { mobile_number: mobile });
+        if (fetchJwtLogin.networkFailed) return false;
+        const { res, data } = fetchJwtLogin;
+        log('POST /api/users/login → HTTP ' + res.status, data);
+        if (!res.ok || isErrorEnvelope(data)) {
+          alert((data && data.message) || 'Login request failed.');
+          return false;
+        }
+        let otp = $('otp').value.trim();
+        const fromApi =
+          data &&
+          data.data &&
+          data.data.otp !== undefined &&
+          data.data.otp !== null
+            ? String(data.data.otp)
+            : '';
+        if (fromApi) {
+          otp = fromApi;
+          $('otp').value = otp;
+        }
+        if (!otp) {
+          alert(
+            'No OTP in login response. Use production: Send OTP → enter SMS → Verify only.',
+          );
+          return false;
+        }
+        return verifyAndSetJwt();
+      }
+
+      $('btnVerifyOnly').onclick = async () => {
+        const ok = await verifyAndSetJwt();
+        if (ok && $('autoConnectAfterJwt').checked) {
+          try {
+            await connectSocketFromUI();
+          } catch (e) {
+            log('Socket connect failed', { message: e && e.message });
+          }
+        }
+      };
+
+      $('btnFetchJwt').onclick = async () => {
+        const mobile = $('mobile').value.trim();
+        if (!mobile) {
+          alert('Enter mobile number.');
+          return;
+        }
+        const ok = await loginAndVerifyDevFlow();
+        if (ok && $('autoConnectAfterJwt').checked) {
+          try {
+            await connectSocketFromUI();
+          } catch (e) {
+            log('Socket connect failed', { message: e && e.message });
+          }
+        }
+      };
+
+      function attachSocketListeners(sock) {
+        SOCKET_EVENTS_IN.forEach((ev) => {
+          sock.on(ev, (payload) => log('← ' + ev, payload));
+        });
+        sock.on('disconnect', (reason) => {
+          log('← disconnect', { reason });
+          setConnected(false);
+        });
+      }
+
+      function connectSocketFromUI() {
+        const base = $('baseUrl').value.replace(/\/$/, '');
+        const token = normalizeJwt($('jwt').value);
+        if (!token) {
+          return Promise.reject(new Error('No JWT — run verify first.'));
+        }
+        if (socket) {
+          socket.removeAllListeners();
+          socket.disconnect();
+          socket = null;
+        }
+        return new Promise((resolve, reject) => {
+          const sock = io(base, {
+            transports: ['websocket', 'polling'],
+            auth: { token },
+            extraHeaders: {},
+          });
+          socket = sock;
+          attachSocketListeners(sock);
+
+          const timeout = setTimeout(() => {
+            sock.off('connect', onOk);
+            sock.off('connect_error', onErr);
+            setConnected(false);
+            reject(new Error('Socket connect timeout (10s)'));
+          }, 10_000);
+
+          function onOk() {
+            clearTimeout(timeout);
+            sock.off('connect_error', onErr);
+            log('← connect', { id: sock.id });
+            setConnected(true);
+            resolve();
+          }
+          function onErr(err) {
+            clearTimeout(timeout);
+            sock.off('connect', onOk);
+            log('← connect_error', { message: err && err.message });
+            setConnected(false);
+            reject(err || new Error('connect_error'));
+          }
+          sock.once('connect', onOk);
+          sock.once('connect_error', onErr);
+        });
+      }
+
+      $('btnConnect').onclick = () => {
+        connectSocketFromUI().catch((e) => alert(e.message || String(e)));
+      };
+
+      $('btnDisconnect').onclick = () => {
+        if (socket) {
+          socket.disconnect();
+          socket = null;
+        }
+        setConnected(false);
+      };
+
+      async function api(method, path, body) {
+        const base = $('baseUrl').value.replace(/\/$/, '');
+        const url = base + path;
+        const opts = { method, headers: apiHeaders() };
+        if (body !== undefined) opts.body = JSON.stringify(body);
+        const res = await fetch(url, opts);
+        const text = await res.text();
+        let data;
+        try {
+          data = text ? JSON.parse(text) : null;
+        } catch {
+          data = text;
+        }
+        log(method + ' ' + path + ' → HTTP ' + res.status, data);
+        return { res, data };
+      }
+
+      function conversationIdFromDoc(doc) {
+        if (!doc) return '';
+        return String(doc._id || doc.id || '');
+      }
+
+      async function ensureConversationSelected() {
+        const { res, data } = await api('GET', '/conversations');
+        if (!res.ok) return false;
+        const list = data && data.data;
+        if (Array.isArray(list) && list.length > 0) {
+          const first = list[0];
+          const cid = conversationIdFromDoc(first);
+          if (cid) {
+            $('conversationId').value = cid;
+            log('Auto-picked first conversation', { conversationId: cid });
+            saveSettings();
+            return true;
+          }
+        }
+        const pid = $('participantId').value.trim();
+        if (!pid) {
+          log('No conversations and no participantId — add other user _id and re-run auto-setup.', {});
+          return false;
+        }
+        const cr = await api('POST', '/conversations', {
+          type: 'direct',
+          participantIds: [pid],
+        });
+        const conv =
+          cr.data &&
+          cr.data.data &&
+          (cr.data.data._id || cr.data.data.id);
+        if (conv) {
+          $('conversationId').value = String(conv);
+          saveSettings();
+          return true;
+        }
+        return false;
+      }
+
+      function emitJoinIfPossible() {
+        const cid = $('conversationId').value.trim();
+        if (!cid || !socket || !socket.connected) return;
+        socket.emit('join_conversation', { conversationId: cid });
+        log('→ join_conversation', { conversationId: cid });
+      }
+
+      $('btnCreateConv').onclick = async () => {
+        const pid = $('participantId').value.trim();
+        if (!pid) {
+          alert('Enter the other user\'s MongoDB _id.');
+          return;
+        }
+        const { data } = await api('POST', '/conversations', {
+          type: 'direct',
+          participantIds: [pid],
+        });
+        const conv = data && data.data && (data.data._id || data.data.id);
+        if (conv) $('conversationId').value = String(conv);
+        saveSettings();
+      };
+
+      $('btnListConv').onclick = async () => {
+        await api('GET', '/conversations');
+        saveSettings();
+      };
+
+      $('btnLoadMsgs').onclick = async () => {
+        const cid = $('conversationId').value.trim();
+        if (!cid) {
+          alert('Set conversation ID first.');
+          return;
+        }
+        await api('GET', '/messages/conversation/' + encodeURIComponent(cid));
+      };
+
+      $('btnJoin').onclick = () => {
+        if (!socket || !socket.connected) {
+          alert('Connect the socket first.');
+          return;
+        }
+        emitJoinIfPossible();
+      };
+
+      $('btnSend').onclick = () => {
+        if (!socket || !socket.connected) {
+          alert('Connect the socket first.');
+          return;
+        }
+        const cid = $('conversationId').value.trim();
+        if (!cid) {
+          alert('Set conversation ID first.');
+          return;
+        }
+        const content = $('outText').value;
+        const payload = {
+          conversationId: cid,
+          type: 'text',
+          content: content || '',
+          attachments: [],
+        };
+        socket.emit('send_message', payload);
+        log('→ send_message', payload);
+      };
+
+      $('btnTypingStart').onclick = () => {
+        if (!socket || !socket.connected) return;
+        const cid = $('conversationId').value.trim();
+        if (!cid) return;
+        socket.emit('typing_start', { conversationId: cid });
+        log('→ typing_start', { conversationId: cid });
+      };
+
+      $('btnTypingStop').onclick = () => {
+        if (!socket || !socket.connected) return;
+        const cid = $('conversationId').value.trim();
+        if (!cid) return;
+        socket.emit('typing_stop', { conversationId: cid });
+        log('→ typing_stop', { conversationId: cid });
+      };
+
+      async function runFullAutoSetup() {
+        setAutoLine('Running auto-setup…');
+        saveSettings();
+        try {
+          setAutoLine('1/5 Chat health…');
+          const h = await fetchHealth();
+          log('GET /health → HTTP ' + h.res.status, h.data);
+          if (!h.res.ok) {
+            throw new Error('Chat /health not OK');
+          }
+
+          const mobile = $('mobile').value.trim();
+          if (!mobile) {
+            throw new Error('Enter mobile number for login');
+          }
+
+          let token = normalizeJwt($('jwt').value);
+          if (!isJwtFresh(token)) {
+            setAutoLine('2/5 Login + verify…');
+            const ok = await loginAndVerifyDevFlow();
+            if (!ok) throw new Error('Login/verify failed');
+            token = normalizeJwt($('jwt').value);
+          } else {
+            log('Reusing existing JWT (not expired)', {});
+          }
+
+          setAutoLine('3/5 Socket.IO…');
+          await connectSocketFromUI();
+
+          setAutoLine('4/5 Conversations…');
+          await ensureConversationSelected();
+
+          setAutoLine('5/5 Join room…');
+          emitJoinIfPossible();
+
+          saveSettings();
+          setAutoLine('Auto-setup done. You can send messages.');
+          log('— Auto-setup complete —', {
+            conversationId: $('conversationId').value.trim() || null,
+          });
+        } catch (e) {
+          const msg = (e && e.message) || String(e);
+          setAutoLine('Auto-setup failed: ' + msg);
+          log('Auto-setup error', { message: msg });
+          alert(msg);
+        }
+      }
+
+      $('btnAutoAll').onclick = () => {
+        runFullAutoSetup();
+      };
+
+      loadSettings();
+      applyQueryParams();
+
+      setConnected(false);
+      log('Ready. Events listened to:', SOCKET_EVENTS_IN);
+
+      if ($('autoRunOnLoad').checked && $('mobile').value.trim()) {
+        setTimeout(() => runFullAutoSetup(), 400);
+      }
+    })();
+  </script>
+</body>
+</html>
