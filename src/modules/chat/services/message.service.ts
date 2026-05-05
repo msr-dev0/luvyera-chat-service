@@ -66,7 +66,7 @@ export const createMessageService = (
         content: dto.content,
         attachments: dto.attachments,
       });
-      console.log("[message created]", message);
+      console.log("[message created ----]", message);
 
       await conversationRepo.updateLastMessage(dto.conversationId, message._id);
 
